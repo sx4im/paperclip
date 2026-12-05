@@ -148,20 +148,83 @@ describe("detectClaudeLoginRequired", () => {
 });
 
 describe("isClaudeModelNotFoundError", () => {
-  it("detects model resolution failures from structured and fallback output", () => {
+  it("detects model resolution failures from provider error surfaces", () => {
     expect(isClaudeModelNotFoundError({
       parsed: {
+        is_error: true,
         result: "API Error: 404 model not found: claude-haiku-4-6",
       },
     })).toBe(true);
     expect(isClaudeModelNotFoundError({
+      parsed: {
+        is_error: true,
+        subtype: "error_during_execution",
+        errors: ["API Error: 404 model not found: claude-haiku-4-6"],
+      },
+    })).toBe(true);
+    expect(isClaudeModelNotFoundError({
       stderr: "Unknown model claude-haiku-4-6",
+    })).toBe(true);
+    expect(isClaudeModelNotFoundError({
+      errorMessage: "API Error: 404 model not found: claude-haiku-4-6",
     })).toBe(true);
   });
 
   it("does not classify unrelated provider failures as model resolution errors", () => {
     expect(isClaudeModelNotFoundError({
       errorMessage: "API Error: 503 service unavailable",
+    })).toBe(false);
+  });
+
+  it("does not treat tool output in raw stdout as a model resolution failure", () => {
+    // The run fails for an unrelated reason. A tool result in the raw stdout
+    // carries the literal model_not_found phrase, but the provider never
+    // returned it, so the run must not classify as a missing model.
+    expect(isClaudeModelNotFoundError({
+      parsed: {
+        is_error: true,
+        subtype: "error_during_execution",
+        result: "API Error: 503 service unavailable",
+      },
+      stdout: [
+        '{"type":"user","message":{"content":[{"type":"tool_result","content":"model_not_found"}]}}',
+        '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 503 service unavailable"}',
+      ].join("\n"),
+      stderr: "",
+    })).toBe(false);
+  });
+
+  it("does not treat raw stdout with no parsed result as a model resolution failure", () => {
+    expect(isClaudeModelNotFoundError({
+      parsed: null,
+      stdout: "the log line says model_not_found for the old run",
+      stderr: "",
+    })).toBe(false);
+  });
+
+  it("does not treat successful result prose as a model resolution failure", () => {
+    expect(isClaudeModelNotFoundError({
+      parsed: {
+        is_error: false,
+        subtype: "success",
+        result: "The docs say a model not found error returns 404.",
+      },
+      stdout: "",
+      stderr: "",
+    })).toBe(false);
+  });
+
+  it("does not treat max-turns result prose as a model resolution failure", () => {
+    // A turn-budget stop can carry the model's last answer in result. That
+    // prose can quote the phrase without the provider returning it.
+    expect(isClaudeModelNotFoundError({
+      parsed: {
+        is_error: true,
+        subtype: "error_max_turns",
+        result: "I found the model_not_found handling in parse.ts.",
+      },
+      stdout: "",
+      stderr: "",
     })).toBe(false);
   });
 });

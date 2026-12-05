@@ -1257,13 +1257,11 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         ? proc.errorCode
         : loginMeta.requiresLogin
         ? "claude_auth_required"
-        // Structured CLI signals outrank the model-not-found detector, which
-        // scans the run's full stdout for a literal "model not found" phrase.
-        // An agent's own tool output (grepping runtime source, tailing logs,
-        // echoing an issue body) lands in that stdout, so a genuine
-        // error_max_turns run that merely *mentions* the phrase would otherwise
-        // be sealed as model_not_found. Same guard the providerQuota and
-        // transientUpstream branches above already apply.
+        // Structured CLI signals outrank the model-not-found detector. The
+        // detector reads only provider error surfaces, but a genuine
+        // error_max_turns run still keeps its structured code ahead of any
+        // model phrase in its terminal fields. Same guard the providerQuota
+        // and transientUpstream branches above already apply.
         : failed && !clearSessionForMaxTurns && !poisonedPreviousMessageId && isClaudeModelNotFoundError({
           parsed,
           stdout: proc.stdout,

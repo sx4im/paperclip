@@ -303,21 +303,42 @@ export function describeClaudeFailure(parsed: Record<string, unknown>): string |
   return parts.length > 1 ? parts.join(": ") : null;
 }
 
+// Report whether the parsed terminal result marks the run as failed. Only a
+// failed run's terminal fields can carry a provider model error. A successful
+// result whose prose repeats a model phrase is not a model failure.
+function claudeResultIndicatesFailure(parsed: Record<string, unknown>): boolean {
+  if (asBoolean(parsed.is_error, false)) return true;
+  const subtype = asString(parsed.subtype, "").trim().toLowerCase();
+  if (subtype.startsWith("error")) return true;
+  const status =
+    asNumber(parsed.api_error_status, 0) || asNumber(parsed.error_status, 0);
+  if (status >= 400) return true;
+  if (asString(parsed.error, "").trim()) return true;
+  return extractClaudeErrorMessages(parsed).length > 0;
+}
+
 export function isClaudeModelNotFoundError(input: {
   parsed?: Record<string, unknown> | null;
   stdout?: string | null;
   stderr?: string | null;
   errorMessage?: string | null;
 }): boolean {
+  // Only provider error surfaces establish a model-resolution failure: the
+  // explicit error message, CLI stderr, and the terminal fields of a failed
+  // run. Raw stdout carries tool results and assistant prose, so it never
+  // counts, with or without a parsed terminal result.
+  if (CLAUDE_MODEL_NOT_FOUND_RE.test(input.errorMessage ?? "")) return true;
+  const stderrLines = (input.stderr ?? "").split(/\r?\n/);
+  if (stderrLines.some((line) => CLAUDE_MODEL_NOT_FOUND_RE.test(line))) return true;
+
   const parsed = input.parsed ?? null;
-  const messages = [
-    input.errorMessage ?? "",
-    input.stdout ?? "",
-    input.stderr ?? "",
-    parsed ? asString(parsed.result, "") : "",
-    ...(parsed ? extractClaudeErrorMessages(parsed) : []),
-  ];
-  return messages.some((message) => CLAUDE_MODEL_NOT_FOUND_RE.test(message));
+  if (!parsed || !claudeResultIndicatesFailure(parsed)) return false;
+  // A turn-budget stop can carry the model's last answer in result. Keep that
+  // prose out of the scan, while retaining explicit provider errors.
+  const terminalText = collectClaudeTerminalText(
+    isClaudeMaxTurnsResult(parsed) ? { ...parsed, result: "" } : parsed,
+  );
+  return CLAUDE_MODEL_NOT_FOUND_RE.test(terminalText);
 }
 
 export function isClaudeMaxTurnsResult(parsed: Record<string, unknown> | null | undefined): boolean {
